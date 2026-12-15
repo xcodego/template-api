@@ -17,7 +17,7 @@
                 "tags": [
                     "演示"
                 ],
-                "summary": "演示接口",
+                "summary": "测试接口",
                 "parameters": [
                     {
                         "description": "请求参数",

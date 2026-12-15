@@ -28,7 +28,7 @@ func (h *DemoHandler) Start() {
 
 // @Router /v1/Demo [post]
 // @Tags 演示
-// @Summary 演示接口
+// @Summary 测试接口
 // @Security ApiKeyAuth
 // @Param body body demoService.DemoReq true "请求参数"
 // @Success 200 {object} demoService.DemoResp "响应数据"

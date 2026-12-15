@@ -25,7 +25,7 @@ paths:
             $ref: '#/definitions/demoService.DemoResp'
       security:
       - ApiKeyAuth: []
-      summary: 演示接口
+      summary: 测试接口
       tags:
       - 演示
 securityDefinitions:

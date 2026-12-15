@@ -14,6 +14,7 @@ type DemoService struct {
 func NewDemoService(svc *svc.Context, repo *repo.Repo) *DemoService {
 	return &DemoService{svc: svc, repo: repo}
 }
+
 func (s *DemoService) Demo(ctx context.Context, req *DemoReq) (*DemoResp, error) {
 	return &DemoResp{}, nil
 }

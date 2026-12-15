@@ -8,8 +8,15 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+)
+
+// go/printer 对无 Pos（新建 AST）的声明不会插空行；追加的 func/type 会紧贴上一个声明。
+var (
+	reTopLevelFuncAfterClose = regexp.MustCompile(`(?m)^\}\nfunc `)
+	reTopLevelTypeAfterClose = regexp.MustCompile(`(?m)^\}\ntype `)
 )
 
 func parseGoFile(fset *token.FileSet, path string) (*ast.File, error) {
@@ -23,10 +30,18 @@ func writeGoFile(fset *token.FileSet, path string, file *ast.File) error {
 	if err := format.Node(&buf, fset, file); err != nil {
 		return fmt.Errorf("format %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+	src := ensureBlankLineBetweenTopLevelDecls(buf.Bytes())
+	if err := os.WriteFile(path, src, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// ensureBlankLineBetweenTopLevelDecls 在顶层 } 与下一个 func/type 之间补空行。
+func ensureBlankLineBetweenTopLevelDecls(src []byte) []byte {
+	src = reTopLevelFuncAfterClose.ReplaceAll(src, []byte("}\n\nfunc "))
+	src = reTopLevelTypeAfterClose.ReplaceAll(src, []byte("}\n\ntype "))
+	return src
 }
 
 func isGenMarkerComment(text string) bool {

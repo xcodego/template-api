@@ -2,13 +2,15 @@ package router
 
 import (
 	demoHandler "game-third-api/handler/demo"
+
 	"game-third-api/repo"
 	"game-third-api/svc"
 )
 
 type Router struct {
-	svc         *svc.Context
-	repo        *repo.Repo
+	svc  *svc.Context
+	repo *repo.Repo
+
 	demoHandler *demoHandler.DemoHandler
 }
 
@@ -22,6 +24,7 @@ func NewRouter(svc *svc.Context) *Router {
 }
 
 func (r *Router) Start() {
+
 	r.demoHandler.Start()
 
 }

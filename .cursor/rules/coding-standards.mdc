@@ -1,0 +1,55 @@
+---
+description: 项目编码规范：注释意图、单一职责、清晰步骤、错误与并发说明
+alwaysApply: true
+---
+
+# 编码规范
+
+## 注释
+
+- 注释解释**设计意图**（为什么这样做），不要翻译代码在做什么。
+- 对公共 API、复杂算法、非直观行为写完整注释。
+
+```go
+// ❌ BAD：翻译代码
+// 遍历 users 并返回结果
+func FilterActive(users []User) []User { ... }
+
+// ✅ GOOD：说明意图
+// FilterActive 只保留可登录账号，禁用态用户在鉴权前过滤，避免下游重复判断。
+func FilterActive(users []User) []User { ... }
+```
+
+## 函数与结构
+
+- 函数保持单一职责；避免为“看起来通用”而过度抽象。
+- 复杂逻辑拆成清晰的命名步骤，而不是塞进一个大函数。
+
+## 并发、锁与事务
+
+- 使用并发控制、锁、事务时，必须在注释或附近说明**原因**（保护什么、防止什么竞态）。
+
+```go
+// ✅ GOOD
+// 用事务保证扣减库存与写订单同成功或同失败，避免超卖后留下脏订单。
+err := db.Transaction(func(tx *gorm.DB) error { ... })
+```
+
+## 错误处理
+
+- 错误必须明确处理或向上返回；禁止用 `_` 吞掉、空 catch、或返回零值假装成功。
+
+```go
+// ❌ BAD
+data, _ := os.ReadFile(path)
+
+// ✅ GOOD
+data, err := os.ReadFile(path)
+if err != nil {
+    return fmt.Errorf("read %s: %w", path, err)
+}
+```
+
+## 命名
+
+- 命名优先可读性，不追求过度简短；缩写仅用于广泛约定（如 `ctx`、`id`、`err`）。

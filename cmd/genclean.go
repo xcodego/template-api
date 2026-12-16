@@ -96,7 +96,7 @@ func discoverRemovablePath2(fset *token.FileSet, rootDir, name, namex string, ke
 					continue
 				}
 			}
-			if isGeneratedServiceMethod(file, svcType, method) {
+			if fn := findFunc(file, svcType, method); funcHasGenMarker(fn) {
 				seen[method] = struct{}{}
 			}
 		}
@@ -123,6 +123,10 @@ func discoverRemovablePath2(fset *token.FileSet, rootDir, name, namex string, ke
 					continue
 				}
 			}
+			gen, ts := findTypeDecl(file, typeName)
+			if !typeHasGenMarker(gen, ts) {
+				continue
+			}
 			seen[path2] = struct{}{}
 		}
 	}
@@ -144,7 +148,7 @@ func discoverRemovablePath2(fset *token.FileSet, rootDir, name, namex string, ke
 					continue
 				}
 			}
-			if isGeneratedHandlerMethod(file, handlerType, method) {
+			if fn := findFunc(file, handlerType, method); funcHasGenMarker(fn) {
 				seen[path2] = struct{}{}
 			}
 		}
@@ -175,7 +179,7 @@ func removeServiceAPIs(fset *token.FileSet, rootDir, name, namex string, keepPat
 			if _, ok := keepPath2[method]; ok {
 				continue
 			}
-			if !isGeneratedServiceMethod(file, svcType, method) {
+			if fn := findFunc(file, svcType, method); !funcHasGenMarker(fn) {
 				continue
 			}
 			if removeFuncDecl(file, svcType, method) {
@@ -209,6 +213,10 @@ func removeServiceAPIs(fset *token.FileSet, rootDir, name, namex string, keepPat
 			if _, ok := keepPath2[path2]; ok {
 				continue
 			}
+			gen, ts := findTypeDecl(file, typeName)
+			if !typeHasGenMarker(gen, ts) {
+				continue
+			}
 			if removeTypeDecl(file, typeName) {
 				changed = true
 				fmt.Printf("removed type %s.%s\n", name, typeName)
@@ -238,9 +246,15 @@ func removeHandlerAPIs(fset *token.FileSet, rootDir, name, namex string, keepPat
 	if startFn != nil && startFn.Body != nil {
 		kept := startFn.Body.List[:0]
 		for _, stmt := range startFn.Body.List {
-			route, ok := routePathFromStmt(stmt)
+			route, method, ok := routeBindingFromStmt(stmt)
 			if ok {
-				if _, keep := keepRoutes[route]; !keep {
+				if _, keep := keepRoutes[route]; keep {
+					kept = append(kept, stmt)
+					continue
+				}
+				// 路由不在 yaml 时，只删对应带 codegen:deletable 的生成方法，手工路由保留。
+				fn := findFunc(file, handlerType, method)
+				if funcHasGenMarker(fn) {
 					changed = true
 					fmt.Printf("removed route %s in %s\n", route, name)
 					continue
@@ -259,7 +273,7 @@ func removeHandlerAPIs(fset *token.FileSet, rootDir, name, namex string, keepPat
 		if _, ok := keepPath2[path2]; ok {
 			continue
 		}
-		if !isGeneratedHandlerMethod(file, handlerType, method) {
+		if fn := findFunc(file, handlerType, method); !funcHasGenMarker(fn) {
 			continue
 		}
 		if removeFuncDecl(file, handlerType, method) {
@@ -339,55 +353,6 @@ func listTypeNames(file *ast.File) []string {
 		}
 	}
 	return names
-}
-
-// isGeneratedServiceMethod 只删除生成器写入的签名：Path2(ctx, *Path2Req) (*Path2Resp, error)
-func isGeneratedServiceMethod(file *ast.File, recvType, method string) bool {
-	fn := findFunc(file, recvType, method)
-	if fn == nil || fn.Type == nil || fn.Type.Params == nil || fn.Type.Results == nil {
-		return false
-	}
-	if len(fn.Type.Params.List) != 2 || len(fn.Type.Results.List) != 2 {
-		return false
-	}
-	req := fn.Type.Params.List[1].Type
-	star, ok := req.(*ast.StarExpr)
-	if !ok {
-		return false
-	}
-	ident, ok := star.X.(*ast.Ident)
-	if !ok || ident.Name != method+"Req" {
-		return false
-	}
-	resp := fn.Type.Results.List[0].Type
-	star, ok = resp.(*ast.StarExpr)
-	if !ok {
-		return false
-	}
-	ident, ok = star.X.(*ast.Ident)
-	return ok && ident.Name == method+"Resp"
-}
-
-// isGeneratedHandlerMethod 只删除 gin.Context 入参的处理器方法。
-func isGeneratedHandlerMethod(file *ast.File, recvType, method string) bool {
-	fn := findFunc(file, recvType, method)
-	if fn == nil || fn.Type == nil || fn.Type.Params == nil {
-		return false
-	}
-	if len(fn.Type.Params.List) != 1 {
-		return false
-	}
-	param := fn.Type.Params.List[0].Type
-	star, ok := param.(*ast.StarExpr)
-	if !ok {
-		return false
-	}
-	selExpr, ok := star.X.(*ast.SelectorExpr)
-	if !ok || selExpr.Sel == nil || selExpr.Sel.Name != "Context" {
-		return false
-	}
-	pkg, ok := selExpr.X.(*ast.Ident)
-	return ok && pkg.Name == "gin"
 }
 
 func routePathFromStmt(stmt ast.Stmt) (string, bool) {

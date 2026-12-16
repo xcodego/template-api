@@ -1,0 +1,46 @@
+---
+description: 新增 API 必须通过 cmd 生成器，禁止手写 handler/service/router 骨架
+alwaysApply: true
+---
+
+# API 必须由 cmd 生成
+
+新增或删除 HTTP 接口时，以 `cmd/api.yaml` 为唯一源，用 `cmd` 生成器同步代码。禁止直接手写 handler / service / router 骨架。
+
+## 正确流程
+
+1. 在 `cmd/api.yaml` 的 `apis` 中增删条目，格式：
+
+```yaml
+apis:
+  - demo@/v1/Demo@演示@测试接口
+  # 模块名@/版本/方法名@分类(Tags)@摘要(Summary)
+```
+
+2. 在项目根目录执行生成：
+
+```bash
+go run ./cmd
+```
+
+3. 仅在生成结果上补业务逻辑（`service` 方法体、`types` 字段、handler 中非生成约束的定制）。
+
+## 禁止
+
+```go
+// ❌ BAD：手写新接口的 Handler / Service / 路由注册
+func (h *FooHandler) bar(c *gin.Context) { ... }
+h.svc.Router.POST("/v1/Bar", h.bar)
+```
+
+```yaml
+# ✅ GOOD：先改 api.yaml，再 go run ./cmd
+apis:
+  - foo@/v1/Bar@分类@摘要
+```
+
+## 注意
+
+- 带 `// codegen:deletable` 的声明由生成器管理；从 yaml 移除后再次生成会删除对应代码。
+- 无该标记的手工方法与路由会保留；不要把「新接口」做成无标记的手工方法来绕过生成器。
+- 不要改 `cmd/` 下生成器逻辑，除非任务明确要求改生成器本身。

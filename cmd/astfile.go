@@ -19,6 +19,118 @@ var (
 	reTopLevelTypeAfterClose = regexp.MustCompile(`(?m)^\}\ntype `)
 )
 
+// gen 标记：生成器写入，删除时只动带此标记的声明，避免误删手工代码。
+const genMarkerComment = "// codegen:deletable"
+
+func commentGroupHasGenMarker(cg *ast.CommentGroup) bool {
+	if cg == nil {
+		return false
+	}
+	for _, c := range cg.List {
+		if strings.TrimSpace(c.Text) == genMarkerComment {
+			return true
+		}
+	}
+	return false
+}
+
+func funcHasGenMarker(fn *ast.FuncDecl) bool {
+	return fn != nil && commentGroupHasGenMarker(fn.Doc)
+}
+
+func typeHasGenMarker(gen *ast.GenDecl, ts *ast.TypeSpec) bool {
+	return commentGroupHasGenMarker(gen.Doc) || (ts != nil && commentGroupHasGenMarker(ts.Doc))
+}
+
+func findTypeDecl(file *ast.File, name string) (*ast.GenDecl, *ast.TypeSpec) {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if ok && ts.Name != nil && ts.Name.Name == name {
+				return gen, ts
+			}
+		}
+	}
+	return nil, nil
+}
+
+// injectGenMarkerBefore 在已有声明前插入 codegen:deletable 标记。
+// 不用 AST Doc：无 Pos 的注释经 go/printer 会错挂到 package。
+func injectGenMarkerBefore(fset *token.FileSet, path string, pos token.Pos) error {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	offset := fset.PositionFor(pos, false).Offset
+	if offset < 0 || offset > len(src) {
+		return fmt.Errorf("inject codegen marker: invalid offset in %s", path)
+	}
+	lineStart := offset
+	for lineStart > 0 && src[lineStart-1] != '\n' {
+		lineStart--
+	}
+	insert := []byte(genMarkerComment + "\n")
+	out := make([]byte, 0, len(src)+len(insert))
+	out = append(out, src[:lineStart]...)
+	out = append(out, insert...)
+	out = append(out, src[lineStart:]...)
+	formatted, err := format.Source(out)
+	if err != nil {
+		return fmt.Errorf("format %s after codegen marker inject: %w", path, err)
+	}
+	if err := os.WriteFile(path, formatted, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// appendSourceDecl 在文件末尾追加带 codegen:deletable 的声明源码，再 gofmt。
+func appendSourceDecl(path, declSrc string) error {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	var b strings.Builder
+	b.Write(src)
+	if len(src) > 0 && src[len(src)-1] != '\n' {
+		b.WriteByte('\n')
+	}
+	b.WriteByte('\n')
+	b.WriteString(genMarkerComment)
+	b.WriteByte('\n')
+	b.WriteString(strings.TrimSpace(declSrc))
+	b.WriteByte('\n')
+	formatted, err := format.Source([]byte(b.String()))
+	if err != nil {
+		return fmt.Errorf("format %s after append: %w\n----\n%s", path, err, b.String())
+	}
+	if err := os.WriteFile(path, formatted, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+func declDocPos(gen *ast.GenDecl, ts *ast.TypeSpec) token.Pos {
+	if gen.Doc != nil {
+		return gen.Doc.Pos()
+	}
+	if ts.Doc != nil {
+		return ts.Doc.Pos()
+	}
+	return gen.Pos()
+}
+
+func funcDocPos(fn *ast.FuncDecl) token.Pos {
+	if fn.Doc != nil {
+		return fn.Doc.Pos()
+	}
+	return fn.Pos()
+}
+
 func parseGoFile(fset *token.FileSet, path string) (*ast.File, error) {
 	return parser.ParseFile(fset, path, nil, parser.ParseComments)
 }
@@ -126,48 +238,6 @@ func typeDecl(specs ...*ast.TypeSpec) *ast.GenDecl {
 	return &ast.GenDecl{Tok: token.TYPE, Specs: out}
 }
 
-func emptyStruct(name string) *ast.TypeSpec {
-	return &ast.TypeSpec{
-		Name: ast.NewIdent(name),
-		Type: &ast.StructType{Fields: &ast.FieldList{}},
-	}
-}
-
-func hasType(file *ast.File, name string) bool {
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if ok && ts.Name != nil && ts.Name.Name == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func hasFunc(file *ast.File, recvType, name string) bool {
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name == nil || fn.Name.Name != name {
-			continue
-		}
-		if recvType == "" {
-			return true
-		}
-		if fn.Recv == nil || len(fn.Recv.List) == 0 {
-			continue
-		}
-		if recvTypeName(fn.Recv.List[0].Type) == recvType {
-			return true
-		}
-	}
-	return false
-}
-
 func recvTypeName(expr ast.Expr) string {
 	switch t := expr.(type) {
 	case *ast.StarExpr:
@@ -262,16 +332,4 @@ func addImport(file *ast.File, spec *ast.ImportSpec) {
 	}
 	file.Decls = append([]ast.Decl{importDecl(spec)}, file.Decls...)
 	file.Imports = append(file.Imports, spec)
-}
-
-func appendDecl(file *ast.File, decl ast.Decl) {
-	file.Decls = append(file.Decls, decl)
-}
-
-func comments(lines ...string) *ast.CommentGroup {
-	list := make([]*ast.Comment, 0, len(lines))
-	for _, line := range lines {
-		list = append(list, &ast.Comment{Text: line})
-	}
-	return &ast.CommentGroup{List: list}
 }

@@ -32,6 +32,7 @@ func (h *DemoHandler) Start() {
 // @Security ApiKeyAuth
 // @Param body body demoService.DemoReq true "请求参数"
 // @Success 200 {object} demoService.DemoResp "响应数据"
+// codegen:deletable
 func (h *DemoHandler) demo(c *gin.Context) {
 	var req demoService.DemoReq
 	if err := c.ShouldBindJSON(&req); err != nil {

@@ -87,26 +87,23 @@ func ensureTypesSkeleton(fset *token.FileSet, rootDir, name string) {
 
 func ensureReqResp(fset *token.FileSet, rootDir, name, path2 string) {
 	path := filepath.Join(rootDir, "service", name, "types.go")
-	file, err := parseGoFile(fset, path)
-	if err != nil {
-		panic(fmt.Errorf("parse %s: %w", path, err))
-	}
-	reqName := path2 + "Req"
-	respName := path2 + "Resp"
-	changed := false
-	if !hasType(file, reqName) {
-		appendDecl(file, typeDecl(emptyStruct(reqName)))
-		changed = true
-	}
-	if !hasType(file, respName) {
-		appendDecl(file, typeDecl(emptyStruct(respName)))
-		changed = true
-	}
-	if !changed {
-		return
-	}
-	if err := writeGoFile(fset, path, file); err != nil {
-		panic(err)
+	for _, typeName := range []string{path2 + "Req", path2 + "Resp"} {
+		file, err := parseGoFile(fset, path)
+		if err != nil {
+			panic(fmt.Errorf("parse %s: %w", path, err))
+		}
+		if gen, ts := findTypeDecl(file, typeName); gen != nil {
+			if typeHasGenMarker(gen, ts) {
+				continue
+			}
+			if err := injectGenMarkerBefore(fset, path, declDocPos(gen, ts)); err != nil {
+				panic(err)
+			}
+			continue
+		}
+		if err := appendSourceDecl(path, fmt.Sprintf("type %s struct {\n}", typeName)); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -117,35 +114,20 @@ func ensureServiceMethod(fset *token.FileSet, rootDir, name, namex, path2 string
 		panic(fmt.Errorf("parse %s: %w", path, err))
 	}
 	svcType := namex + "Service"
-	if hasFunc(file, svcType, path2) {
+	if fn := findFunc(file, svcType, path2); fn != nil {
+		if funcHasGenMarker(fn) {
+			return
+		}
+		if err := injectGenMarkerBefore(fset, path, funcDocPos(fn)); err != nil {
+			panic(err)
+		}
 		return
 	}
-	appendDecl(file, &ast.FuncDecl{
-		Recv: &ast.FieldList{List: []*ast.Field{
-			field([]string{"s"}, ptr(ast.NewIdent(svcType))),
-		}},
-		Name: ast.NewIdent(path2),
-		Type: &ast.FuncType{
-			Params: &ast.FieldList{List: []*ast.Field{
-				field([]string{"ctx"}, sel(ast.NewIdent("context"), "Context")),
-				field([]string{"req"}, ptr(ast.NewIdent(path2+"Req"))),
-			}},
-			Results: &ast.FieldList{List: []*ast.Field{
-				{Type: ptr(ast.NewIdent(path2 + "Resp"))},
-				{Type: ast.NewIdent("error")},
-			}},
-		},
-		Body: &ast.BlockStmt{List: []ast.Stmt{
-			&ast.ReturnStmt{Results: []ast.Expr{
-				&ast.UnaryExpr{
-					Op: token.AND,
-					X:  &ast.CompositeLit{Type: ast.NewIdent(path2 + "Resp")},
-				},
-				ast.NewIdent("nil"),
-			}},
-		}},
-	})
-	if err := writeGoFile(fset, path, file); err != nil {
+	decl := fmt.Sprintf(
+		"func (s *%s) %s(ctx context.Context, req *%sReq) (*%sResp, error) {\n\treturn &%sResp{}, nil\n}",
+		svcType, path2, path2, path2, path2,
+	)
+	if err := appendSourceDecl(path, decl); err != nil {
 		panic(err)
 	}
 }
